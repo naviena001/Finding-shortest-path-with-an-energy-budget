@@ -1,0 +1,345 @@
+"""
+Grid World MDP and RL
+CZ3005 Lab Assignment - Part 2
+"""
+
+import random
+from collections import defaultdict
+
+class GridWorld:
+    def __init__(self):
+        self.size, self.start, self.goal = 5, (0,0), (4,4)
+        self.blocks = {(2,1), (2,3)}
+        self.actions = [0,1,2,3]  # Up, Down, Left, Right
+        self.act_names = ['Up','Down','Left','Right']
+        self.step_cost, self.goal_reward, self.gamma = -1, 10, 0.9
+        self.p_intend, self.p_perp = 0.8, 0.1
+    
+    def valid(self, s): return 0<=s[0]<5 and 0<=s[1]<5 and s not in self.blocks
+    def move(self, s, a):
+        x,y = s
+        return (x,y+1) if a==0 else (x,y-1) if a==1 else (x-1,y) if a==2 else (x+1,y)
+    def next_det(self, s, a): ns = self.move(s,a); return ns if self.valid(ns) else s
+    def next_stoch(self, s, a):
+        intend = self.next_det(s, a)
+        perp1 = self.next_det(s, 2 if a in [0,1] else 0)
+        perp2 = self.next_det(s, 3 if a in [0,1] else 1)
+        return [(intend, self.p_intend), (perp1, self.p_perp), (perp2, self.p_perp)]
+    def reward(self, s, ns): return self.goal_reward if ns==self.goal else self.step_cost
+    def states(self): return [(x,y) for x in range(5) for y in range(5) if (x,y) not in self.blocks]
+
+# ========== TASK 1: Value Iteration & Policy Iteration ==========
+class Task1:
+    def __init__(self, env):
+        self.env = env
+        self.states = env.states()
+        self.V = {s:0 for s in self.states}
+        self.pi = {s:0 for s in self.states}
+    
+    def value_iter(self, theta=1e-10):
+        print("\n" + "="*50)
+        print("Value Iteration")
+        print("="*50)
+        iters = 0
+        while True:
+            delta = 0
+            newV = self.V.copy()
+            for s in self.states:
+                if s == self.env.goal: 
+                    newV[s] = self.env.goal_reward
+                    continue
+                vals = []
+                for a in self.env.actions:
+                    ns = self.env.next_det(s, a)
+                    vals.append(self.env.reward(s, ns) + self.env.gamma * self.V[ns])
+                newV[s] = max(vals)
+                delta = max(delta, abs(newV[s] - self.V[s]))
+            self.V = newV
+            iters += 1
+            if delta < theta: break
+        print(f"Converged in {iters} iterations")
+        self.extract_policy()
+        return self.V, self.pi
+    
+    def extract_policy(self):
+        for s in self.states:
+            if s == self.env.goal: continue
+            best_val = float('-inf')
+            best_a = 0
+            for a in self.env.actions:
+                ns = self.env.next_det(s, a)
+                val = self.env.reward(s, ns) + self.env.gamma * self.V[ns]
+                if val > best_val:
+                    best_val = val
+                    best_a = a
+            self.pi[s] = best_a
+    
+    def policy_eval(self, pi, theta=1e-10):
+        V = {s:0 for s in self.states}
+        while True:
+            delta = 0
+            for s in self.states:
+                if s == self.env.goal: continue
+                v = V[s]
+                ns = self.env.next_det(s, pi[s])
+                V[s] = self.env.reward(s, ns) + self.env.gamma * V[ns]
+                delta = max(delta, abs(v - V[s]))
+            if delta < theta: break
+        return V
+    
+    def policy_iter(self):
+        print("\n" + "="*50)
+        print("Policy Iteration")
+        print("="*50)
+        pi = {s:random.choice(self.env.actions) for s in self.states}
+        stable, iters = False, 0
+        while not stable and iters < 100:
+            V = self.policy_eval(pi)
+            stable = True
+            for s in self.states:
+                if s == self.env.goal: continue
+                old = pi[s]
+                best_val = float('-inf')
+                best_a = old
+                for a in self.env.actions:
+                    ns = self.env.next_det(s, a)
+                    val = self.env.reward(s, ns) + self.env.gamma * V[ns]
+                    if val > best_val:
+                        best_val = val
+                        best_a = a
+                pi[s] = best_a
+                if old != pi[s]: stable = False
+            iters += 1
+        print(f"Converged in {iters} iterations")
+        self.V, self.pi = V, pi
+        return V, pi
+    
+    def print_policy(self, title, V=None, pi=None):
+        V = V or self.V
+        pi = pi or self.pi
+        print(f"\n{title}")
+        print("-" * 30)
+        print("(Grid: y↑ from bottom (0) to top (4))")
+        # Print value function
+        print("\nValue Function:")
+        for y in range(4, -1, -1):
+            row = []
+            for x in range(5):
+                s = (x,y)
+                if s in self.env.blocks:
+                    row.append("   X   ")
+                elif s == self.env.goal:
+                    row.append("  10.00")
+                else:
+                    row.append(f"{V[s]:7.2f}")
+            print(f"y={y}: " + " ".join(row))
+        print("x=     0      1      2      3      4")
+        
+        # Print policy
+        print("\nPolicy:")
+        for y in range(4, -1, -1):
+            row = []
+            for x in range(5):
+                s = (x,y)
+                if s in self.env.blocks:
+                    row.append("  X  ")
+                elif s == self.env.goal:
+                    row.append(" GOAL")
+                else:
+                    row.append(f" {self.env.act_names[pi[s]][:4]}")
+            print(f"y={y}: " + "".join(row))
+        print("x=   0    1    2    3    4")
+
+# ========== TASK 2: Monte Carlo ==========
+class Task2:
+    def __init__(self, env, eps=0.1, gamma=0.9):
+        self.env = env
+        self.eps = eps
+        self.gamma = gamma
+        self.states = env.states()
+        self.Q = defaultdict(lambda: {a:0 for a in env.actions})
+        self.returns = defaultdict(lambda: {a:[] for a in env.actions})
+        self.pi = {s:random.choice(env.actions) for s in self.states}
+    
+    def gen_episode(self):
+        ep = []
+        s = self.env.start
+        while s != self.env.goal:
+            if random.random() < self.eps:
+                a = random.choice(self.env.actions)
+            else:
+                a = self.pi[s]
+            outcomes = self.env.next_stoch(s, a)
+            r = random.random()
+            cum_prob = 0
+            for ns, prob in outcomes:
+                cum_prob += prob
+                if r <= cum_prob:
+                    next_s = ns
+                    break
+            ep.append((s, a, self.env.reward(s, next_s)))
+            s = next_s
+        return ep
+    
+    def mc_control(self, n_ep=5000):
+        print("\n" + "="*50)
+        print("Monte Carlo Control")
+        print("="*50)
+        returns = []
+        for ep_num in range(n_ep):
+            ep = self.gen_episode()
+            G = 0
+            visited = set()
+            for t in range(len(ep)-1, -1, -1):
+                s,a,r = ep[t]
+                G = self.gamma * G + r
+                if (s,a) not in visited:
+                    visited.add((s,a))
+                    self.returns[s][a].append(G)
+                    self.Q[s][a] = sum(self.returns[s][a]) / len(self.returns[s][a])
+            returns.append(G)
+            
+            if (ep_num + 1) % 1000 == 0:
+                avg = sum(returns[-100:]) / min(100, len(returns))
+                print(f"Episode {ep_num+1}, Avg return (last 100): {avg:.2f}")
+            
+            # Policy improvement
+            for s in self.states:
+                if s != self.env.goal:
+                    best_a = 0
+                    best_val = float('-inf')
+                    for a in self.env.actions:
+                        if self.Q[s][a] > best_val:
+                            best_val = self.Q[s][a]
+                            best_a = a
+                    self.pi[s] = best_a
+        
+        final_avg = sum(returns[-100:]) / 100
+        print(f"\nFinal avg return (last 100 episodes): {final_avg:.2f}")
+        return self.Q, self.pi
+
+# ========== TASK 3: Q-Learning ==========
+class Task3:
+    def __init__(self, env, eps=0.1, alpha=0.1, gamma=0.9):
+        self.env = env
+        self.eps = eps
+        self.alpha = alpha
+        self.gamma = gamma
+        self.states = env.states()
+        self.Q = defaultdict(lambda: {a:0 for a in env.actions})
+        self.pi = {s:random.choice(env.actions) for s in self.states}
+    
+    def choose_action(self, s):
+        if random.random() < self.eps:
+            return random.choice(self.env.actions)
+        else:
+            best_a = 0
+            best_val = float('-inf')
+            for a in self.env.actions:
+                if self.Q[s][a] > best_val:
+                    best_val = self.Q[s][a]
+                    best_a = a
+            return best_a
+    
+    def q_learn(self, n_ep=5000):
+        print("\n" + "="*50)
+        print("Q-Learning")
+        print("="*50)
+        returns = []
+        
+        for ep_num in range(n_ep):
+            s = self.env.start
+            ret = 0
+            steps = 0
+            
+            while s != self.env.goal and steps < 1000:
+                a = self.choose_action(s)
+                outcomes = self.env.next_stoch(s, a)
+                r = random.random()
+                cum_prob = 0
+                for ns, prob in outcomes:
+                    cum_prob += prob
+                    if r <= cum_prob:
+                        next_s = ns
+                        break
+                
+                reward = self.env.reward(s, next_s)
+                ret += reward * (self.gamma ** steps)
+                
+                best_next = 0
+                best_val = float('-inf')
+                for next_a in self.env.actions:
+                    if self.Q[next_s][next_a] > best_val:
+                        best_val = self.Q[next_s][next_a]
+                        best_next = next_a
+                
+                self.Q[s][a] += self.alpha * (reward + self.gamma * self.Q[next_s][best_next] - self.Q[s][a])
+                
+                s = next_s
+                steps += 1
+            
+            returns.append(ret)
+            
+            if (ep_num + 1) % 1000 == 0:
+                avg = sum(returns[-100:]) / min(100, len(returns))
+                print(f"Episode {ep_num+1}, Avg return (last 100): {avg:.2f}")
+            
+            # Policy improvement
+            for s in self.states:
+                if s != self.env.goal:
+                    best_a = 0
+                    best_val = float('-inf')
+                    for a in self.env.actions:
+                        if self.Q[s][a] > best_val:
+                            best_val = self.Q[s][a]
+                            best_a = a
+                    self.pi[s] = best_a
+        
+        final_avg = sum(returns[-100:]) / 100
+        print(f"\nFinal avg return (last 100 episodes): {final_avg:.2f}")
+        return self.Q, self.pi
+
+# ========== Main Execution ==========
+if __name__ == "__main__":
+    print("="*60)
+    print("GRID WORLD MDP AND REINFORCEMENT LEARNING")
+    print("="*60)
+    
+    env = GridWorld()
+    
+    # Task 1
+    t1 = Task1(env)
+    V_vi, pi_vi = t1.value_iter()
+    t1.print_policy("VALUE ITERATION RESULTS", V_vi, pi_vi)
+    
+    V_pi, pi_pi = t1.policy_iter()
+    t1.print_policy("POLICY ITERATION RESULTS", V_pi, pi_pi)
+    
+    # Compare VI and PI policies
+    print("\n" + "="*50)
+    print("TASK 1: POLICY COMPARISON")
+    print("="*50)
+    states = [s for s in env.states() if s != env.goal]
+    identical = all(pi_vi[s] == pi_pi[s] for s in states)
+    print(f"Value Iteration and Policy Iteration produce identical policies: {identical}")
+    
+    # Task 2
+    t2 = Task2(env)
+    _, pi_mc = t2.mc_control(n_ep=5000)
+    t1.print_policy("MONTE CARLO POLICY", pi=pi_mc)
+    
+    # Task 3
+    t3 = Task3(env)
+    _, pi_ql = t3.q_learn(n_ep=5000)
+    t1.print_policy("Q-LEARNING POLICY", pi=pi_ql)
+    
+    # Compare with optimal (PI) policy
+    print("\n" + "="*50)
+    print("POLICY COMPARISON WITH OPTIMAL")
+    print("="*50)
+    
+    mc_match = sum(pi_mc[s] == pi_pi[s] for s in states) / len(states) * 100
+    ql_match = sum(pi_ql[s] == pi_pi[s] for s in states) / len(states) * 100
+    
+    print(f"Monte Carlo vs Optimal: {mc_match:.1f}% match")
+    print(f"Q-Learning vs Optimal: {ql_match:.1f}% match")
